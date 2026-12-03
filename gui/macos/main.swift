@@ -382,12 +382,17 @@ private final class InstallerController: NSObject, NSApplicationDelegate, NSWind
       openToolTermsHelp()
       return
     }
-    if
-      let profileID = environment["STARTER_KIT_GUI_PROFILE"],
-      let index = profilePlans.firstIndex(where: { $0.id == profileID })
-    {
-      profile.selectItem(at: index)
-      applyProfilePlan(profilePlans[index])
+    if let profileID = environment["STARTER_KIT_GUI_PROFILE"] {
+      if let index = profilePlans.firstIndex(where: { $0.id == profileID }) {
+        profile.selectItem(at: index)
+        applyProfilePlan(profilePlans[index])
+      } else if profileID == "custom" {
+        applyProfilePlan(profilePlans[1])
+        runtimesChoice.state = .off
+        dockerChoice.state = .off
+        agentsChoice.state = .off
+        componentDidChange(runtimesChoice)
+      }
     }
     if environment["STARTER_KIT_GUI_AUTOSTART"] == "1" {
       DispatchQueue.main.async { [weak self] in
@@ -1007,6 +1012,20 @@ private final class InstallerController: NSObject, NSApplicationDelegate, NSWind
     return steps
   }
 
+  private func selectedProfileID() -> String? {
+    let index = profile.indexOfSelectedItem
+    guard profilePlans.indices.contains(index) else { return nil }
+    let plan = profilePlans[index]
+    return plan.steps == selectedStepIDs() ? plan.id : nil
+  }
+
+  private func installerSelectionArguments(profileID: String?, steps: [String]) -> [String] {
+    if let profileID {
+      return ["--profile", profileID]
+    }
+    return ["--only", steps.joined(separator: ",")]
+  }
+
   private func updateProfileDetails() {
     setupHeight?.constant = profile.indexOfSelectedItem == 0 ? 250 : 300
     if profile.indexOfSelectedItem == 0 {
@@ -1065,7 +1084,8 @@ private final class InstallerController: NSObject, NSApplicationDelegate, NSWind
     guard session == nil, !isPreparing else { return }
     setFirstRunEnabled(false)
     checkButton.isEnabled = false
-    runWasAI = profile.indexOfSelectedItem == 0
+    let selectedProfile = selectedProfileID()
+    runWasAI = selectedProfile == "ai"
     let preview = dryRun.state == .on
     let selectedSteps = selectedStepIDs()
     if !preview {
@@ -1074,7 +1094,10 @@ private final class InstallerController: NSObject, NSApplicationDelegate, NSWind
         let prerequisites = prerequisiteStatus()
         if prerequisites != .ready {
           do {
-            let handoff = try createTerminalHandoff(steps: selectedSteps)
+            let handoff = try createTerminalHandoff(
+              profileID: selectedProfile,
+              steps: selectedSteps
+            )
             logEmptyState.isHidden = true
             log.stringValue =
               """
@@ -1159,7 +1182,11 @@ private final class InstallerController: NSObject, NSApplicationDelegate, NSWind
     log.stringValue = ""
 
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-      self?.prepareAndRun(steps: selectedSteps, dryRun: preview)
+      self?.prepareAndRun(
+        profileID: selectedProfile,
+        steps: selectedSteps,
+        dryRun: preview
+      )
     }
     if
       BuildInfo.developerMode,
@@ -1181,7 +1208,7 @@ private final class InstallerController: NSObject, NSApplicationDelegate, NSWind
     }
   }
 
-  private func createTerminalHandoff(steps: [String]) throws -> URL {
+  private func createTerminalHandoff(profileID: String?, steps: [String]) throws -> URL {
     let environment = ProcessInfo.processInfo.environment
     let handoff: URL
     if BuildInfo.developerMode, let path = environment["STARTER_KIT_GUI_HANDOFF_PATH"] {
@@ -1220,7 +1247,8 @@ private final class InstallerController: NSObject, NSApplicationDelegate, NSWind
       .path
     let quotedCloneDirectory =
       "'" + cloneDirectory.replacingOccurrences(of: "'", with: "'\\''") + "'"
-    let selected = runWasAI ? "--profile ai" : "--only " + steps.joined(separator: ",")
+    let selected = installerSelectionArguments(profileID: profileID, steps: steps)
+      .joined(separator: " ")
     let script =
       """
       #!/bin/bash
@@ -1259,7 +1287,11 @@ private final class InstallerController: NSObject, NSApplicationDelegate, NSWind
     return handoff
   }
 
-  nonisolated private func prepareAndRun(steps: [String], dryRun: Bool) {
+  nonisolated private func prepareAndRun(
+    profileID: String?,
+    steps: [String],
+    dryRun: Bool
+  ) {
     do {
       let payload = try resolveInstallerPayload()
       Task { @MainActor [weak self] in
@@ -1274,7 +1306,12 @@ private final class InstallerController: NSObject, NSApplicationDelegate, NSWind
             action: .cancelled
           )
         } else {
-          self.beginSession(payload: payload, steps: steps, dryRun: dryRun)
+          self.beginSession(
+            payload: payload,
+            profileID: profileID,
+            steps: steps,
+            dryRun: dryRun
+          )
         }
       }
     } catch {
@@ -1299,6 +1336,7 @@ private final class InstallerController: NSObject, NSApplicationDelegate, NSWind
 
   private func beginSession(
     payload: InstallerPayload,
+    profileID: String?,
     steps: [String],
     dryRun: Bool
   ) {
@@ -1307,7 +1345,7 @@ private final class InstallerController: NSObject, NSApplicationDelegate, NSWind
     let processSession = InstallerProcessSession(
       payload: payload.url,
       arguments:
-        ["--yes"] + (runWasAI ? ["--profile", "ai"] : ["--only", steps.joined(separator: ",")])
+        ["--yes"] + installerSelectionArguments(profileID: profileID, steps: steps)
         + (dryRun ? ["--dry-run"] : []),
       environment: environment,
       removePayloadAfterRun: payload.removeAfterRun,
