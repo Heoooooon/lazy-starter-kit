@@ -179,6 +179,22 @@ else: sys.exit(53)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual({item['id'] for item in cast(Report, json.loads(result.stdout))['items']}, {'git', 'node', 'npm', 'claude', 'codex', 'ai-safety'})
 
+    def test_switching_from_ai_to_advanced_profile_updates_profile_marker(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        marker = self.home / '.local/share/lazy-starter-kit/install-profile'
+        self.assertEqual(marker.read_text().strip(), 'ai')
+        for path in (self.repo / 'scripts').glob('0*.sh'):
+            step = path.stem.split('-', 1)[1]
+            _ = path.write_text(f'step_{step}() {{ printf "STEP={step}\\n"; }}\n')
+        for profile in ('recommended', 'full', 'minimal', 'work'):
+            with self.subTest(profile=profile):
+                upgraded = self.run_install('--profile', profile)
+                self.assertEqual(upgraded.returncode, 0, upgraded.stdout + upgraded.stderr)
+                self.assertEqual(marker.read_text().strip(), profile)
+                doctor_json = self.run_install('--doctor-json')
+                self.assertNotEqual(doctor_json.returncode, 0)
+                self.assertIn('--doctor-json requires --profile ai', doctor_json.stderr)
+
     def test_guard_failure_is_action_needed(self):
         config = self.home / '.claude/settings.json'
         config.parent.mkdir()

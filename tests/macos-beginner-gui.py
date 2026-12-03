@@ -115,11 +115,7 @@ class BeginnerGUI(unittest.TestCase):
         for profile in ('recommended', 'full', 'minimal', 'work'):
             with self.subTest(profile=profile):
                 base, home, state = self.run_gui('exit 0', STARTER_KIT_GUI_PROFILE=profile)
-                steps = ['prereqs', 'brew', 'runtimes', 'shell']
-                if profile == 'full': steps.append('docker')
-                steps.append('git')
-                if profile != 'minimal': steps.append('agents')
-                self.assertIn('ARGS=--yes --only ' + ','.join(steps) + '\n', (base / 'log').read_text())
+                self.assertIn(f'ARGS=--yes --profile {profile}\n', (base / 'log').read_text())
                 self.assertEqual((base / 'result').read_text().splitlines()[2], 'open-new-terminal')
                 self.assertFalse(state['launchEnabled'])
                 self.assertEqual(list(home.iterdir()), [])
@@ -128,6 +124,46 @@ class BeginnerGUI(unittest.TestCase):
                     for command in ('node --version', 'python3 --version', 'docker --version', 'colima --version',
                                     'claude --version', 'codex --version', 'git init'):
                         self.assertIn(command, log)
+
+    def test_custom_selection_passes_only_steps_and_handoff_preserves_mode(self):
+        base, home, state = self.run_gui('exit 0', STARTER_KIT_GUI_PROFILE='custom')
+        self.assertIn('ARGS=--yes --only prereqs,brew,shell,git\n', (base / 'log').read_text())
+        self.assertEqual(state['profile'], 'custom')
+        self.assertEqual((base / 'result').read_text().splitlines()[2], 'open-new-terminal')
+        self.assertFalse(state['launchEnabled'])
+        self.assertEqual(list(home.iterdir()), [])
+
+        for profile_arg, expected_flag, forbidden_flag in (
+            ('recommended', '--profile recommended', '--only'),
+            ('custom', '--only prereqs,brew,shell,git', '--profile'),
+        ):
+            with self.subTest(handoff_profile=profile_arg):
+                handoff = Path(tempfile.mkdtemp(prefix='handoff-', dir=EVIDENCE)) / f'{profile_arg}.command'
+                _, _, handoff_state = self.run_gui(
+                    STARTER_KIT_GUI_PROFILE=profile_arg,
+                    STARTER_KIT_GUI_PREREQUISITES='missing-homebrew',
+                    STARTER_KIT_GUI_HANDOFF_PATH=str(handoff),
+                )
+                content = handoff.read_text()
+                self.assertIn(expected_flag, content)
+                self.assertNotIn(forbidden_flag, content)
+                self.assertFalse(handoff_state['launchEnabled'])
+
+    def test_packaged_preview_preserves_explicit_advanced_profile(self):
+        base, home, state = self.run_gui(
+            None,
+            STARTER_KIT_GUI_PROFILE='full',
+            STARTER_KIT_GUI_DRY_RUN='1',
+            STARTER_KIT_GUI_PREREQUISITES='missing-both',
+            STARTER_KIT_GUI_ADMIN_STATUS='0',
+            PATH='/usr/bin:/bin:/usr/sbin:/sbin',
+        )
+        log = (base / 'log').read_text()
+        self.assertEqual((base / 'result').read_text().splitlines()[0], '0')
+        self.assertIn('Profile: full', log)
+        self.assertIn('LSK_PREVIEW_STEPS=prereqs,brew,runtimes,shell,docker,git,agents', log)
+        self.assertFalse(state['launchEnabled'])
+        self.assertEqual(list(home.iterdir()), [])
 
     def test_practice_launch_quotes_paths_and_does_not_submit_prompt(self):
         for agent in ('claude', 'codex'):

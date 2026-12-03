@@ -20,6 +20,12 @@ and the project aims to follow [Semantic Versioning](https://semver.org/).
 ### Fixed
 - `./install.sh --dry-run` on a Mac without Homebrew no longer stops silently
   with exit code 1 right after previewing the Homebrew install.
+- The macOS GUI passes `--profile <id>` for named presets (`recommended`,
+  `full`, `minimal`, `work`) in both in-app runs and first-time Terminal
+  handoffs, while keeping `--only <steps>` for custom component selections.
+  Switching from `ai` to an advanced preset now updates the saved
+  `install-profile` marker and displays the chosen preset name in offline
+  previews.
 
 ## [0.15.4] - 2026-10-13
 

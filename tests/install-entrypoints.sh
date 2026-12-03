@@ -321,10 +321,9 @@ grep -qxF "payload:--yes --profile ai --dry-run" \
   || fail "macOS GUI did not default to the AI profile"
 printf 'ok   macOS GUI defaults to ai through its real controller\n'
 
-# Explicit legacy presets retain their semantic arrays, including full Docker.
+# Explicit legacy presets pass --profile so install.sh records their profile
+# marker and offline preview reports the chosen preset instead of custom.
 for legacy in recommended full work; do
-  legacy_steps=prereqs,brew,runtimes,shell,git,agents
-  [[ "$legacy" != full ]] || legacy_steps=prereqs,brew,runtimes,shell,docker,git,agents
   STARTER_KIT_INSTALL_URL="file://$TMP/payload.sh" \
   STARTER_KIT_INSTALL_SHA256="$PAYLOAD_SHA256" \
   STARTER_KIT_GUI_PROFILE="$legacy" \
@@ -333,10 +332,10 @@ for legacy in recommended full work; do
   STARTER_KIT_GUI_LOG_RESULT="$TMP/$legacy-log" \
     "$APP/Contents/MacOS/LazyStarterKitInstaller"
   [[ "$(head -n 1 "$TMP/$legacy-result")" == 0 ]] || fail "$legacy preview failed"
-  grep -qxF "payload:--yes --only $legacy_steps --dry-run" "$TMP/$legacy-log" \
-    || fail "$legacy profile changed its selected steps"
+  grep -qxF "payload:--yes --profile $legacy --dry-run" "$TMP/$legacy-log" \
+    || fail "$legacy profile did not pass --profile $legacy"
 done
-printf 'ok   macOS GUI preserves explicit recommended, full and work selections\n'
+printf 'ok   macOS GUI preserves explicit recommended, full and work profiles\n'
 
 # A nonzero installer exit is a retry, never successful completion.
 printf '%s\n' '#!/usr/bin/env bash' 'printf "payload-failed\n"' 'exit 42' > "$TMP/failing-payload.sh"
@@ -416,8 +415,8 @@ IFS= read -r quit_status < "$QUIT_RESULT"
   || fail "macOS GUI Quit allowed hidden payload execution"
 printf 'ok   macOS GUI defers Quit until preparation is cancelled\n'
 
-# Given the minimal preset, when the GUI starts a preview, then only that
-# preset's component steps are passed to the installer.
+# Given the minimal preset, when the GUI starts a preview, then --profile minimal
+# is passed to the installer; custom selections keep --only.
 MINIMAL_RESULT="$TMP/gui-minimal-result.txt"
 MINIMAL_LOG_RESULT="$TMP/gui-minimal-log-result.txt"
 STARTER_KIT_INSTALL_URL="file://$TMP/payload.sh" \
@@ -431,10 +430,26 @@ STARTER_KIT_GUI_LOG_RESULT="$MINIMAL_LOG_RESULT" \
 IFS= read -r minimal_status < "$MINIMAL_RESULT"
 [[ "$minimal_status" == "0" ]] \
   || fail "macOS GUI minimal component preview did not complete"
-grep -qxF "payload:--yes --only prereqs,brew,runtimes,shell,git --dry-run" \
+grep -qxF "payload:--yes --profile minimal --dry-run" \
   "$MINIMAL_LOG_RESULT" \
-  || fail "macOS GUI did not pass the selected minimal component set"
-printf 'ok   macOS GUI preserves the minimal component selection\n'
+  || fail "macOS GUI did not pass --profile minimal"
+CUSTOM_RESULT="$TMP/gui-custom-result.txt"
+CUSTOM_LOG_RESULT="$TMP/gui-custom-log-result.txt"
+STARTER_KIT_INSTALL_URL="file://$TMP/payload.sh" \
+STARTER_KIT_INSTALL_SHA256="$PAYLOAD_SHA256" \
+STARTER_KIT_GUI_PROFILE=custom \
+STARTER_KIT_GUI_AUTOSTART=1 \
+STARTER_KIT_GUI_EXIT_ON_FINISH=1 \
+STARTER_KIT_GUI_RESULT="$CUSTOM_RESULT" \
+STARTER_KIT_GUI_LOG_RESULT="$CUSTOM_LOG_RESULT" \
+  "$APP/Contents/MacOS/LazyStarterKitInstaller"
+IFS= read -r custom_status < "$CUSTOM_RESULT"
+[[ "$custom_status" == "0" ]] \
+  || fail "macOS GUI custom component preview did not complete"
+grep -qxF "payload:--yes --only prereqs,brew,shell,git --dry-run" \
+  "$CUSTOM_LOG_RESULT" \
+  || fail "macOS GUI did not pass --only for custom component selection"
+printf 'ok   macOS GUI passes --profile for minimal and --only for custom selection\n'
 
 # Given a standard user account, when an actual install is requested, then the
 # GUI must explain the administrator requirement before running the payload.
@@ -494,8 +509,11 @@ handoff_guidance="$(sed -n '4p' "$HANDOFF_RESULT")"
   || fail "macOS GUI ran the payload before interactive prerequisites"
 [[ -x "$HANDOFF_COMMAND" ]] \
   || fail "macOS GUI did not create an executable Terminal handoff"
-grep -q -- "--only prereqs,brew,runtimes,shell,git,agents" "$HANDOFF_COMMAND" \
-  || fail "Terminal handoff lost the selected component steps"
+grep -q -- "--profile recommended" "$HANDOFF_COMMAND" \
+  || fail "Terminal handoff lost the recommended profile"
+if grep -q -- "--only" "$HANDOFF_COMMAND"; then
+  fail "Terminal handoff used --only instead of --profile for a preset"
+fi
 if grep -Eqi 'password|sudo[[:space:]]+-S|SUDO_ASKPASS' "$HANDOFF_COMMAND"; then
   fail "Terminal handoff contains credential capture logic"
 fi
@@ -526,8 +544,8 @@ install_action="$(sed -n '3p' "$INSTALL_RESULT")"
   || fail "macOS GUI completion did not expose the terminal reload action"
 [[ -f "$INSTALL_MARKER" ]] \
   || fail "macOS GUI did not run the actual installer payload"
-grep -qxF "payload:--yes --only prereqs,brew,runtimes,shell,git,agents" "$INSTALL_LOG" \
-  || fail "actual install did not use recommended steps without preview"
+grep -qxF "payload:--yes --profile recommended" "$INSTALL_LOG" \
+  || fail "actual install did not pass --profile recommended without preview"
 printf 'ok   macOS GUI exposes the post-install terminal action\n'
 
 # Given an installer process tree that announces it is ready, when the GUI
